@@ -21,6 +21,7 @@ import {
 	BlockhashSubscriber,
 	JupiterClient,
 	ClockSubscriber,
+	ReferrerInfo,
 } from '@velocity-exchange/sdk';
 import { Mutex, tryAcquire, E_ALREADY_LOCKED } from 'async-mutex';
 
@@ -1674,13 +1675,26 @@ export class SpotFillerBot implements Bot {
 					);
 				}
 
+				let referrerInfo: ReferrerInfo | undefined;
+				try {
+					const takerStats = await this.userStatsMap!.mustGet(
+						takerUser.authority.toString()
+					);
+					referrerInfo = takerStats.getReferrerInfo();
+					logger.info(`[SpotFiller] Got referrerInfo: ${referrerInfo}`);
+				} catch (e) {
+					logger.warn(`[SpotFiller] Failed to get referrer info: ${e}`);
+					referrerInfo = undefined;
+				}
+
 				ixs.push(
 					await this.driftClient.getFillSpotOrderIx(
 						new PublicKey(takerUserPubKey),
 						takerUser,
 						nodeToFill.node.order!,
 						undefined,
-						makers.map((m) => m.data)
+						makers.map((m) => m.data),
+						referrerInfo
 					)
 				);
 
@@ -1909,12 +1923,26 @@ export class SpotFillerBot implements Bot {
 			);
 		}
 
+		let referrerInfo: ReferrerInfo | undefined;
+		try {
+			const takerStats = await this.userStatsMap!.mustGet(
+				takerUser.authority.toString()
+			);
+			referrerInfo = takerStats.getReferrerInfo();
+			logger.info(`[SpotFiller] Got referrerInfo: ${referrerInfo}`);
+		} catch (e) {
+			logger.warn(`[SpotFiller] Failed to get referrer info: ${e}`);
+			referrerInfo = undefined;
+		}
+
 		ixs.push(
 			await this.driftClient.getFillSpotOrderIx(
 				new PublicKey(takerUserPubKey),
 				takerUser,
 				nodeToFill.node.order,
-				fulfillmentConfig
+				fulfillmentConfig,
+				undefined,
+				referrerInfo
 			)
 		);
 
