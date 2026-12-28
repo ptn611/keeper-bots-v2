@@ -17,6 +17,7 @@ import {
 	UserAccount,
 	decodeUser,
 	PriorityFeeSubscriberMap,
+	ReferrerInfo,
 } from '@velocity-exchange/sdk';
 import {
 	Connection,
@@ -703,6 +704,18 @@ export class SpotFillerMultithreaded {
 					);
 				}
 
+				let referrerInfo: ReferrerInfo | undefined;
+				try {
+					const takerStats = await this.userStatsMap!.mustGet(
+						takerUser.authority.toString()
+					);
+					referrerInfo = takerStats.getReferrerInfo();
+					logger.info(`[SpotFillerMultithreaded] Got referrerInfo: ${referrerInfo}`);
+				} catch (e) {
+					logger.warn(`[SpotFillerMultithreaded] Failed to get referrer info: ${e}`);
+					referrerInfo = undefined;
+				}
+
 				ixs.push(
 					await this.driftClient.getFillSpotOrderIx(
 						new PublicKey(takerUserPubKey),
@@ -710,7 +723,7 @@ export class SpotFillerMultithreaded {
 						nodeToFill.node.order!,
 						undefined,
 						makers.map((m) => m.data),
-						undefined,
+						referrerInfo,
 						user.userAccountPublicKey
 					)
 				);
@@ -921,6 +934,18 @@ export class SpotFillerMultithreaded {
 		}
 
 		const user = this.driftClient.getUser(this.subaccount);
+		let referrerInfo: ReferrerInfo | undefined;
+		try {
+			const takerStats = await this.userStatsMap!.mustGet(
+				takerUser.authority.toString()
+			);
+			referrerInfo = takerStats.getReferrerInfo();
+			logger.info(`[SpotFillerMultithreaded] Got referrerInfo: ${referrerInfo}`);
+		} catch (e) {
+			logger.warn(`[SpotFillerMultithreaded] Failed to get referrer info: ${e}`);
+			referrerInfo = undefined;
+		}
+
 		ixs.push(
 			await this.driftClient.getFillSpotOrderIx(
 				new PublicKey(takerUserPubKey),
@@ -928,7 +953,7 @@ export class SpotFillerMultithreaded {
 				nodeToFill.node.order,
 				fulfillmentConfig,
 				undefined,
-				undefined,
+				referrerInfo,
 				user.userAccountPublicKey
 			)
 		);
