@@ -811,10 +811,7 @@ export class FillerBot extends TxThreaded implements Bot {
 			fillSlot,
 			mmOraclePriceData as MMOraclePriceData,
 			MarketType.PERP,
-			this.driftClient.getStateAccount(),
-			// Last-price source for Last trigger orders (DLOB skips Last nodes
-			// when null/zero and never oracle-fallbacks).
-			market.lastFillPrice ?? null
+			this.driftClient.getStateAccount()
 		);
 
 		return {
@@ -2415,16 +2412,14 @@ export class FillerBot extends TxThreaded implements Bot {
 		slot: number,
 		mmOraclePriceData: MMOraclePriceData,
 		marketType: MarketType,
-		stateAccount: StateAccount,
-		lastTriggerPrice: BN | null = null
+		stateAccount: StateAccount
 	): NodeToTriggerWithMakers[] {
 		const baseTriggerable = dlob.findNodesToTrigger(
 			marketIndex,
 			slot,
 			mmOraclePriceData.price,
 			marketType,
-			stateAccount,
-			lastTriggerPrice
+			stateAccount
 		);
 		if (baseTriggerable.length > 0) {
 			logger.info(

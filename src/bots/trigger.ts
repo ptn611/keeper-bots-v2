@@ -24,9 +24,6 @@ import {
 	convertToBN,
 	PRICE_PRECISION,
 	Order,
-	TriggerPriceType,
-	getTriggerPrice,
-	useMedianTriggerPrice,
 	PythLazerPriceFeedArray,
 	PythLazerSubscriber,
 } from '@velocity-exchange/sdk';
@@ -460,30 +457,13 @@ export class TriggerBot implements Bot {
 				}
 			}
 
-			if (isVariant(marketType, 'perp')) {
-				triggerPrice = getTriggerPrice(
-					market as PerpMarketAccount,
-					freshestOraclePrice,
-					new BN(Date.now() / 1000),
-					useMedianTriggerPrice(this.driftClient.getStateAccount())
-				);
-			}
-
-			// Last-price source for Last trigger orders (perp: PerpMarket.lastFillPrice;
-			// spot: SpotMarket.lastFillPrice, base markets only; DLOB skips
-			// Last nodes when null/zero and never oracle-fallbacks).
-			const lastTriggerPrice = isVariant(marketType, 'perp')
-				? (market as PerpMarketAccount).lastFillPrice ?? null
-				: (market as SpotMarketAccount).lastFillPrice ?? null;
-
 			const dlob = this.dlobSubscriber!.getDLOB();
 			const nodesToTrigger = dlob.findNodesToTrigger(
 				marketIndex,
 				this.slotSubscriber.getSlot(),
 				triggerPrice,
 				marketType,
-				this.driftClient.getStateAccount(),
-				lastTriggerPrice
+				this.driftClient.getStateAccount()
 			);
 
 			// Also check queue triggers (TriggerLimit+Queue / TriggerAbsorb)
@@ -492,8 +472,7 @@ export class TriggerBot implements Bot {
 				this.slotSubscriber.getSlot(),
 				triggerPrice,
 				marketType,
-				this.driftClient.getStateAccount(),
-				lastTriggerPrice
+				this.driftClient.getStateAccount()
 			);
 
 			const allNodesToTrigger = [...nodesToTrigger, ...queueNodesToTrigger];
@@ -690,11 +669,6 @@ export class TriggerBot implements Bot {
 				? this.driftClient.getOracleDataForPerpMarket(marketIndex)
 				: this.driftClient.getOracleDataForSpotMarket(marketIndex);
 
-			// Last-price source for Last trigger orders
-			const lastTriggerPrice = isVariant(marketType, 'perp')
-				? (market as PerpMarketAccount).lastFillPrice ?? null
-				: (market as SpotMarketAccount).lastFillPrice ?? null;
-
 			const dlob = this.dlobSubscriber!.getDLOB();
 			// Fire sweep sends ALL armed trailing nodes (TS-SPOT-3/TS-1):
 			// no off-chain price filter — on-chain decides.
@@ -703,8 +677,7 @@ export class TriggerBot implements Bot {
 				this.slotSubscriber.getSlot(),
 				marketType,
 				this.driftClient.getStateAccount(),
-				oraclePriceData,
-				lastTriggerPrice
+				oraclePriceData
 			);
 
 			for (const nodeToFire of trailingNodesToFire) {
@@ -867,19 +840,6 @@ export class TriggerBot implements Bot {
 			return true;
 		}
 
-		// Median trigger price ON ⇒ on-chain dùng `oracle + basis_5min`, khác giá raw
-		// mà ta so ở đây. Không throttle trong cấu hình đó để off-chain không bao giờ
-		// bỏ sót một fold thật (giữ hành vi như trước).
-		if (useMedianTriggerPrice(this.driftClient.getStateAccount())) {
-			return true;
-		}
-
-		// `Last` price type: ref price là last_fill_price, không phải oracle ⇒
-		// không so được ở đây, để qua (fire-2 vẫn tự kiểm).
-		if (isVariant(order.triggerPriceType ?? TriggerPriceType.ORACLE, 'last')) {
-			return true;
-		}
-
 		let refPrice = oraclePriceData?.price;
 		if (refPrice && isVariant(marketType, 'spot')) {
 			refPrice = refPrice.abs();
@@ -908,11 +868,6 @@ export class TriggerBot implements Bot {
 			// NOTE: the ratchet sweep reads the on-chain oracle data
 			// (`oraclePriceData`) for discovery; the off-chain price helper is
 			// deliberately not used here (dead code removed — lint gate).
-			// Last-price source for Last trigger orders
-			const lastTriggerPrice = isVariant(marketType, 'perp')
-				? (market as PerpMarketAccount).lastFillPrice ?? null
-				: (market as SpotMarketAccount).lastFillPrice ?? null;
-
 			// Fresh fetch was done by the orchestrator between phases; this
 			// snapshot is post-fire. Candidates: non-breach + favorable +
 			// unexpired (unixTs seconds, NOT slot).
@@ -923,7 +878,6 @@ export class TriggerBot implements Bot {
 				marketType,
 				this.driftClient.getStateAccount(),
 				oraclePriceData,
-				lastTriggerPrice,
 				this.clockSubscriber.getUnixTs()
 			);
 
