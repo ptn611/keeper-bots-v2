@@ -825,8 +825,7 @@ export class TriggerBot implements Bot {
 	 * {@link favorableMoveExceedsBps}).
 	 *
 	 * Fail-safe theo hướng **không bỏ sót**: khi không đủ dữ liệu (thiếu giá, giá 0,
-	 * `trailingPrice = 0`, trigger price type = `Last`) trả `true` ⇒ vẫn gửi tx như
-	 * trước, để contract tự quyết.
+	 * `trailingPrice = 0`) trả `true` ⇒ vẫn gửi tx như trước, để contract tự quyết.
 	 */
 	private isFavorableMoveBigEnough(
 		order: Order,
