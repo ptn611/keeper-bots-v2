@@ -124,6 +124,28 @@ When running the filler bots, you might see the following error codes in the tra
 | filler last active slot != current slot | You might see this when outcompeted on a fill. The *filler last active slot* was the last slot that the filler had a successful fill in, so it may diverge *current slot* if the filler has not placed a successful order.
 
 
+## Trigger Bot: trailing stop watermark
+
+Firing an armed `trailingStop` order (fire-2) needs a *watermark proof* — the price
+the stop was anchored to. The contract does not store the watermark on-chain, so the
+keeper must pass it in the transaction. Two proof forms are accepted:
+
+| Config key | Proof | Contract instruction |
+| --- | --- | --- |
+| `trailingWatermarkMessages` | Signed PythLazer price update message (hex), keyed by `${userAccount}-${orderId}` | `executeTrailingStop(orderId, watermarkMessage)` — verifies the ed25519 precompile ix against the trusted signer set in the PythLazer Storage account |
+| `trailingWatermarkOracles` | Pyth Pull `PriceUpdateV2` account (pubkey), same feed as the market oracle | `triggerTrailingStopOrder(orderId)` with the watermark account as the first remaining account |
+
+If neither is configured for an order, the trigger bot **skips** firing it (no
+reverted tx). Both maps live under `botConfigs.trigger` in `config.yaml` and are
+keyed by `${userAccount}-${orderId}` (e.g. `Fz...kq-42`).
+
+**Operational note (current):** the keeper does not yet collect signed PythLazer
+messages automatically — `trailingWatermarkMessages` must be populated externally
+(e.g. from your PythLazer subscription stream) for each armed trailing order. Until
+that pipeline exists, either populate the map out-of-band or configure
+`trailingWatermarkOracles` (a Pyth Pull snapshot account posted after the order
+activates; the contract rejects snapshots posted/published before activation).
+
 ## Liquidator Bot
 
 The liquidator bot monitors spot and perp markets for bankrupt accounts, and attempts to liquidate positions according to the protocol's [liquidation process](https://docs.drift.trade/liquidators).

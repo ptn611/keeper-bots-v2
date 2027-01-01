@@ -197,6 +197,13 @@ botConfigs:
     botId: 'trigger'
     dryRun: false
     metricsPort: 9465
+    # Trailing stop watermark proofs (keyed by `${userAccount}-${orderId}`).
+    # See README "Trigger Bot: trailing stop watermark" — orders missing both
+    # maps are skipped safely.
+    # trailingWatermarkMessages:
+    #   'USER_ACCOUNT-ORDER_ID': 'hex signed PythLazer message'
+    # trailingWatermarkOracles:
+    #   'USER_ACCOUNT-ORDER_ID': 'Pyth Pull PriceUpdateV2 pubkey'
 
   markTwapCrank:
     botId: 'mark-twap-cranker'
