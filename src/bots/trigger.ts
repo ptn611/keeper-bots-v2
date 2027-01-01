@@ -119,6 +119,7 @@ export class TriggerBot implements Bot {
 	// each sweep.
 	private successfulFireKeys = new Set<string>();
 	private trailingWatermarks = new Map<string, BN>();
+	private trailingWatermarkAccounts = new Map<string, PublicKey>();
 	private periodicTaskMutex = new Mutex();
 	private intervalIds: Array<NodeJS.Timer> = [];
 	private userMap: UserMap;
@@ -745,15 +746,19 @@ export class TriggerBot implements Bot {
 							nodeToFire.node.order.direction
 						)
 					);
-					const marketOracle = isVariant(marketType, 'perp')
-						? (market as PerpMarketAccount).amm.oracle
-						: (market as SpotMarketAccount).oracle;
+					const watermarkOracle = this.trailingWatermarkAccounts.get(wmKey);
+					if (!watermarkOracle) {
+						logger.warn(
+							`skipping trailing fire ${wmKey}: no watermark price update account`
+						);
+						continue;
+					}
 					ixs.push(
 						await this.driftClient.fireTrailingStopOrder(
 							new PublicKey(nodeToFire.node.userAccount),
 							user.getUserAccount(),
 							nodeToFire.node.order,
-							marketOracle
+							watermarkOracle
 						)
 					);
 
@@ -847,6 +852,18 @@ export class TriggerBot implements Bot {
 				this.triggeringNodes.delete(signature);
 			}
 		}
+	}
+
+	/** Register the immutable Pyth Pull watermark update account for an order. */
+	public setTrailingWatermarkOracle(
+		userAccount: string,
+		orderId: number,
+		oracleAccount: PublicKey
+	) {
+		this.trailingWatermarkAccounts.set(
+			`${userAccount}-${orderId}`,
+			oracleAccount
+		);
 	}
 
 	private async tryTrigger() {
