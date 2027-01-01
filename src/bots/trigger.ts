@@ -174,6 +174,13 @@ export class TriggerBot implements Bot {
 			this.initializeMetrics();
 		}
 		this.priorityFeeSubscriber = priorityFeeSubscriber;
+		if (config.trailingWatermarkOracles) {
+			for (const [key, oracle] of Object.entries(
+				config.trailingWatermarkOracles
+			)) {
+				this.trailingWatermarkAccounts.set(key, new PublicKey(oracle));
+			}
+		}
 		this.priorityFeeSubscriber.updateAddresses([
 			new PublicKey('8BnEgHoWFysVcuFFX7QztDmzuH8r5ZFvyP3sYwn1XTh6'), // Openbook SOL/USDC
 			new PublicKey('8UJgxaiQx5nTrdDgph5FiahMmzduuLTLf5WmsPegYA6W'), // sol-perp
