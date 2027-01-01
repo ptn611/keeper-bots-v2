@@ -31,6 +31,12 @@ export type TriggerConfig = BaseBotConfig & {
 	 * trailing stop before firing (on-chain validates feed/time).
 	 */
 	trailingWatermarkOracles?: Record<string, string>;
+	/**
+	 * Off-chain stored signed PythLazer price update messages (hex) keyed by
+	 * `${userAccount}-${orderId}`. Used to verify old watermark prices without
+	 * storing them on-chain.
+	 */
+	trailingWatermarkMessages?: Record<string, string>;
 };
 
 export type UserPnlSettlerConfig = BaseBotConfig & {

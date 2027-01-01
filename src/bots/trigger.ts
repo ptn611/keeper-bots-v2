@@ -120,6 +120,7 @@ export class TriggerBot implements Bot {
 	private successfulFireKeys = new Set<string>();
 	private trailingWatermarks = new Map<string, BN>();
 	private trailingWatermarkAccounts = new Map<string, PublicKey>();
+	private trailingWatermarkMessages = new Map<string, string>();
 	private periodicTaskMutex = new Mutex();
 	private intervalIds: Array<NodeJS.Timer> = [];
 	private userMap: UserMap;
@@ -179,6 +180,13 @@ export class TriggerBot implements Bot {
 				config.trailingWatermarkOracles
 			)) {
 				this.trailingWatermarkAccounts.set(key, new PublicKey(oracle));
+			}
+		}
+		if (config.trailingWatermarkMessages) {
+			for (const [key, message] of Object.entries(
+				config.trailingWatermarkMessages
+			)) {
+				this.trailingWatermarkMessages.set(key, message);
 			}
 		}
 		this.priorityFeeSubscriber.updateAddresses([
@@ -753,21 +761,32 @@ export class TriggerBot implements Bot {
 							nodeToFire.node.order.direction
 						)
 					);
-					const watermarkOracle = this.trailingWatermarkAccounts.get(wmKey);
-					if (!watermarkOracle) {
-						logger.warn(
-							`skipping trailing fire ${wmKey}: no watermark price update account`
-						);
-						continue;
-					}
-					ixs.push(
-						await this.driftClient.fireTrailingStopOrder(
+					const watermarkMessage = this.trailingWatermarkMessages.get(wmKey);
+					if (watermarkMessage) {
+						const proofIxs = await this.driftClient.executeTrailingStopOrder(
 							new PublicKey(nodeToFire.node.userAccount),
 							user.getUserAccount(),
 							nodeToFire.node.order,
-							watermarkOracle
-						)
-					);
+							watermarkMessage
+						);
+						ixs.push(...proofIxs);
+					} else {
+						const watermarkOracle = this.trailingWatermarkAccounts.get(wmKey);
+						if (!watermarkOracle) {
+							logger.warn(
+								`skipping trailing fire ${wmKey}: no watermark proof`
+							);
+							continue;
+						}
+						ixs.push(
+							await this.driftClient.fireTrailingStopOrder(
+								new PublicKey(nodeToFire.node.userAccount),
+								user.getUserAccount(),
+								nodeToFire.node.order,
+								watermarkOracle
+							)
+						);
+					}
 
 					const resp = await simulateAndGetTxWithCUs({
 						ixs,
