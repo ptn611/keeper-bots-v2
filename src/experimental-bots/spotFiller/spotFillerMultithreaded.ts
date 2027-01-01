@@ -710,9 +710,13 @@ export class SpotFillerMultithreaded {
 						takerUser.authority.toString()
 					);
 					referrerInfo = takerStats.getReferrerInfo();
-					logger.info(`[SpotFillerMultithreaded] Got referrerInfo: ${referrerInfo}`);
+					logger.info(
+						`[SpotFillerMultithreaded] Got referrerInfo: ${referrerInfo}`
+					);
 				} catch (e) {
-					logger.warn(`[SpotFillerMultithreaded] Failed to get referrer info: ${e}`);
+					logger.warn(
+						`[SpotFillerMultithreaded] Failed to get referrer info: ${e}`
+					);
 					referrerInfo = undefined;
 				}
 
@@ -940,9 +944,13 @@ export class SpotFillerMultithreaded {
 				takerUser.authority.toString()
 			);
 			referrerInfo = takerStats.getReferrerInfo();
-			logger.info(`[SpotFillerMultithreaded] Got referrerInfo: ${referrerInfo}`);
+			logger.info(
+				`[SpotFillerMultithreaded] Got referrerInfo: ${referrerInfo}`
+			);
 		} catch (e) {
-			logger.warn(`[SpotFillerMultithreaded] Failed to get referrer info: ${e}`);
+			logger.warn(
+				`[SpotFillerMultithreaded] Failed to get referrer info: ${e}`
+			);
 			referrerInfo = undefined;
 		}
 

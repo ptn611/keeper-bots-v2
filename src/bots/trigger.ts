@@ -23,12 +23,11 @@ import {
 	BN,
 	convertToBN,
 	PRICE_PRECISION,
-	Order,
 	PythLazerPriceFeedArray,
 	PythLazerSubscriber,
 } from '@velocity-exchange/sdk';
-import { favorableMoveExceedsBps } from './trailingRatchet';
 import { Mutex, tryAcquire, E_ALREADY_LOCKED } from 'async-mutex';
+import { updateTrailingWatermark } from './trailingWatermark';
 
 import { logger } from '../logger';
 import { Bot } from '../types';
@@ -61,8 +60,6 @@ const TRIGGER_ORDER_COOLDOWN_MS = 10000; // time to wait between triggering an o
 // so it gets its own, looser cooldown: it must never lag the peak by much, but each
 // tx costs ~11.4k CU-units × CU_price + 5_000 lamports + 1 slot.
 const RATCHET_ORDER_COOLDOWN_MS = 2000;
-
-const DEFAULT_RATCHET_MIN_FAVORABLE_MOVE_BPS = 10; // 0,1% = min callbackRate
 
 const errorCodesToSuppress = [
 	6111, // Error Message: OrderNotTriggerable.
@@ -121,6 +118,7 @@ export class TriggerBot implements Bot {
 	// across the fire→ratchet phase boundary (TS-S3-10/TS-S3-11). Cleared after
 	// each sweep.
 	private successfulFireKeys = new Set<string>();
+	private trailingWatermarks = new Map<string, BN>();
 	private periodicTaskMutex = new Mutex();
 	private intervalIds: Array<NodeJS.Timer> = [];
 	private userMap: UserMap;
@@ -735,11 +733,27 @@ export class TriggerBot implements Bot {
 						}),
 					];
 
+					const wmKey = `${nodeToFire.node.userAccount.toString()}-${nodeToFire.node.order.orderId.toString()}`;
+					const wmPrice = isVariant(marketType, 'spot')
+						? oraclePriceData.price.abs()
+						: oraclePriceData.price;
+					this.trailingWatermarks.set(
+						wmKey,
+						updateTrailingWatermark(
+							this.trailingWatermarks.get(wmKey),
+							wmPrice,
+							nodeToFire.node.order.direction
+						)
+					);
+					const marketOracle = isVariant(marketType, 'perp')
+						? (market as PerpMarketAccount).amm.oracle
+						: (market as SpotMarketAccount).oracle;
 					ixs.push(
 						await this.driftClient.fireTrailingStopOrder(
 							new PublicKey(nodeToFire.node.userAccount),
 							user.getUserAccount(),
-							nodeToFire.node.order
+							nodeToFire.node.order,
+							marketOracle
 						)
 					);
 
@@ -820,258 +834,12 @@ export class TriggerBot implements Bot {
 		}
 	}
 
-	/**
-	 * Throttle cho crank ratchet (logic thuần nằm ở
-	 * {@link favorableMoveExceedsBps}).
-	 *
-	 * Fail-safe theo hướng **không bỏ sót**: khi không đủ dữ liệu (thiếu giá, giá 0,
-	 * `trailingPrice = 0`) trả `true` ⇒ vẫn gửi tx như trước, để contract tự quyết.
-	 */
-	private isFavorableMoveBigEnough(
-		order: Order,
-		oraclePriceData: { price: BN } | null,
-		marketType: MarketType
-	): boolean {
-		const minMoveBps =
-			this.triggerConfig.ratchetMinFavorableMoveBps ??
-			DEFAULT_RATCHET_MIN_FAVORABLE_MOVE_BPS;
-		if (minMoveBps <= 0 || minMoveBps >= 10_000) {
-			return true;
-		}
-
-		let refPrice = oraclePriceData?.price;
-		if (refPrice && isVariant(marketType, 'spot')) {
-			refPrice = refPrice.abs();
-		}
-
-		return favorableMoveExceedsBps(
-			order.trailingPrice,
-			refPrice,
-			order.direction,
-			minMoveBps
-		);
-	}
-
-	private async tryRatchetForMarket(
-		market: PerpMarketAccount | SpotMarketAccount,
-		marketType: MarketType
-	) {
-		const marketIndex = market.marketIndex;
-		const marketTypeStr = getVariant(marketType);
-
-		try {
-			const oraclePriceData = isVariant(marketType, 'perp')
-				? this.driftClient.getOracleDataForPerpMarket(marketIndex)
-				: this.driftClient.getOracleDataForSpotMarket(marketIndex);
-
-			// NOTE: the ratchet sweep reads the on-chain oracle data
-			// (`oraclePriceData`) for discovery; the off-chain price helper is
-			// deliberately not used here (dead code removed — lint gate).
-			// Fresh fetch was done by the orchestrator between phases; this
-			// snapshot is post-fire. Candidates: non-breach + favorable +
-			// unexpired (unixTs seconds, NOT slot).
-			const dlob = this.dlobSubscriber!.getDLOB();
-			const trailingNodesToFire = dlob.findTrailingStopNodesToRatchet(
-				marketIndex,
-				this.slotSubscriber.getSlot(),
-				marketType,
-				this.driftClient.getStateAccount(),
-				oraclePriceData,
-				this.clockSubscriber.getUnixTs()
-			);
-
-			const pendingSends: Array<Promise<unknown>> = [];
-			for (const nodeToFire of trailingNodesToFire) {
-				const now = Date.now();
-				const nodeToFillSignature = getNodeToTriggerSignature(nodeToFire);
-				// Skip keys the fire phase already resolved (TS-S3-10/TS-S3-11):
-				// the snapshot may be stale across the phase boundary.
-				if (this.successfulFireKeys.has(nodeToFillSignature)) {
-					continue;
-				}
-				const timeStartedToTriggerNode =
-					this.triggeringNodes.get(nodeToFillSignature);
-				if (timeStartedToTriggerNode) {
-					if (timeStartedToTriggerNode + RATCHET_ORDER_COOLDOWN_MS > now) {
-						logger.warn(
-							`ratcheting node ${nodeToFillSignature} too soon (${
-								now - timeStartedToTriggerNode
-							}ms since last ratchet), skipping`
-						);
-						continue;
-					}
-				}
-
-				// Throttle by favorable move: bỏ tx ratchet khi giá chưa dịch đủ xa so
-				// với trailingPrice đã lưu (mặc định 10 bps). Mỗi tx ratchet tốn
-				// ~11.4k CU-units × CU_price + 5_000 lamports + 1 slot, nên nhích 1 bps là
-				// lãng phí thuần. AN TOÀN: thuần tối ưu hoá — contract tự fold giá live
-				// trong fire-2 rồi mới quyết định, nên crank thiếu không thể làm lệnh
-				// fire sai/không fire (chỉ lệch ký ức đỉnh).
-				if (
-					!this.isFavorableMoveBigEnough(
-						nodeToFire.node.order,
-						oraclePriceData,
-						marketType
-					)
-				) {
-					continue;
-				}
-
-				if (nodeToFire.node.haveTrigger) {
-					continue;
-				}
-				nodeToFire.node.haveTrigger = true;
-
-				this.triggeringNodes.set(nodeToFillSignature, Date.now());
-
-				try {
-					logger.info(
-						`trying to ratchet trailing stop ${marketTypeStr} order on market ${
-							nodeToFire.node.order.marketIndex
-						}. user: ${nodeToFire.node.userAccount.toString()}-${nodeToFire.node.order.orderId.toString()}`
-					);
-
-					const user = await this.userMap!.mustGet(
-						nodeToFire.node.userAccount.toString()
-					);
-
-					let cuUnits = 100_000; // base case
-					const activePositions =
-						user.getActivePerpPositions().length +
-						user.getActiveSpotPositions().length;
-					const openOrders = user.getUserAccount().openOrders;
-					cuUnits += activePositions * 15_000;
-					cuUnits += openOrders * 5_000;
-
-					const ixs = [
-						ComputeBudgetProgram.setComputeUnitLimit({
-							units: cuUnits,
-						}),
-						ComputeBudgetProgram.setComputeUnitPrice({
-							microLamports: Math.floor(
-								this.priorityFeeSubscriber.getCustomStrategyResult() *
-									this.driftClient.txSender.getSuggestedPriorityFeeMultiplier() *
-									(this.triggerConfig.triggerPriorityFeeMultiplier ?? 1.0)
-							),
-						}),
-					];
-
-					ixs.push(
-						await this.driftClient.getRatchetTrailingStopOrderIx(
-							new PublicKey(nodeToFire.node.userAccount),
-							user.getUserAccount(),
-							nodeToFire.node.order
-						)
-					);
-
-					const resp = await simulateAndGetTxWithCUs({
-						ixs,
-						connection: this.driftClient.connection,
-						payerPublicKey: this.driftClient.wallet.publicKey,
-						lookupTableAccounts: this.lookupTableAccounts!,
-						cuLimitMultiplier: 1.2,
-						doSimulation: true,
-						dumpTx: false,
-						recentBlockhash: this.blockhashSubscriber.getLatestBlockhash(
-							1 + Math.floor(Math.random() * 10)
-						)!.blockhash as string,
-					});
-
-					if (resp.simError) {
-						logger.error(
-							`Error (${JSON.stringify(
-								resp.simError
-							)}) ratcheting trailing stop for user ${nodeToFire.node.userAccount.toString()}-${nodeToFire.node.order.orderId.toString()}`
-						);
-						nodeToFire.node.haveTrigger = false;
-						this.removeTriggeringNodes([nodeToFire]);
-						continue;
-					} else {
-						if (this.dryRun) {
-							logger.info(
-								`[DRY RUN] Would ratchet trailing stop for user ${nodeToFire.node.userAccount.toString()}-${nodeToFire.node.order.orderId.toString()}`
-							);
-							nodeToFire.node.haveTrigger = false;
-							this.removeTriggeringNodes([nodeToFire]);
-						} else {
-							pendingSends.push(
-								this.driftClient
-									.sendTransaction(resp.tx)
-									.then((txSig) => {
-										logger.info(
-											`Ratcheted trailing stop. user: ${nodeToFire.node.userAccount.toString()}-${nodeToFire.node.order.orderId.toString()}: ${
-												txSig.txSig
-											}, cuUnits: ${cuUnits}`
-										);
-									})
-									.catch((error) => {
-										nodeToFire.node.haveTrigger = false;
-
-										const errorCode = getErrorCode(error);
-										if (
-											errorCode &&
-											!errorCodesToSuppress.includes(errorCode) &&
-											!(error as Error).message.includes(
-												'Transaction was not confirmed'
-											)
-										) {
-											if (errorCode) {
-												this.errorCounter!.add(1, {
-													errorCode: errorCode.toString(),
-												});
-											}
-											logger.error(
-												`Error ratcheting trailing stop for user ${nodeToFire.node.userAccount.toString()}-${nodeToFire.node.order.orderId.toString()}`
-											);
-											logger.error(error);
-										}
-									})
-									.finally(() => {
-										this.removeTriggeringNodes([nodeToFire]);
-									})
-							);
-						}
-					}
-				} finally {
-					// Per-node cleanup on EVERY path (CODE-2): sim/dry-run/
-					// send branches above also clean up, but exceptions from
-					// mustGet/ix-build/simulate escape straight here.
-					nodeToFire.node.haveTrigger = false;
-					this.removeTriggeringNodes([nodeToFire]);
-				}
-			}
-			await Promise.allSettled(pendingSends);
-		} catch (e) {
-			logger.error(
-				`Unexpected error for ${marketTypeStr} market ${marketIndex.toString()} during ratchet`
-			);
-			console.error(e);
-			if (e instanceof Error) {
-				webhookMessage(
-					`[${this.name}]: :x: Uncaught error:\n${
-						e.stack ? e.stack : e.message
-					}`
-				);
-			}
-		}
-	}
-
 	private removeTriggeringNodes(nodes: Array<NodeToTrigger>) {
 		for (const node of nodes) {
 			this.triggeringNodes.delete(getNodeToTriggerSignature(node));
 		}
 	}
 
-	/**
-	 * Dọn entry `triggeringNodes` đã cũ hơn mọi cooldown đang dùng.
-	 *
-	 * Cooldown chỉ có ý nghĩa trong `TRIGGER_ORDER_COOLDOWN_MS` /
-	 * `RATCHET_ORDER_COOLDOWN_MS`; sau đó entry đó không bao giờ chặn gì nữa
-	 * nhưng vẫn chiếm chỗ. Không prune ⇒ Map phình theo số order signature từng
-	 * thấy (mỗi order đóng/fired lại tạo signature mới) ⇒ rò bộ nhớ khi bot
-	 * chạy lâu. Gọi 1 lần mỗi sweep, trong mutex.
-	 */
 	private pruneTriggeringNodes(now: number) {
 		const ttl = Math.max(TRIGGER_ORDER_COOLDOWN_MS, RATCHET_ORDER_COOLDOWN_MS);
 		for (const [signature, startedAt] of this.triggeringNodes) {
@@ -1118,19 +886,6 @@ export class TriggerBot implements Bot {
 					// Fresh DLOB between phases: rebuild runs on a timer, async to
 					// the phase boundary (TS-S3-10).
 					await this.dlobSubscriber!.updateDLOB();
-					// Phase 2 — ratchet fallback.
-					await Promise.all([
-						...this.driftClient
-							.getPerpMarketAccounts()
-							.map((marketAccount) =>
-								this.tryRatchetForMarket(marketAccount, MarketType.PERP)
-							),
-						...this.driftClient
-							.getSpotMarketAccounts()
-							.map((marketAccount) =>
-								this.tryRatchetForMarket(marketAccount, MarketType.SPOT)
-							),
-					]);
 				} finally {
 					this.successfulFireKeys.clear();
 				}
