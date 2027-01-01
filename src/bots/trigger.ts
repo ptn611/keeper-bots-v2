@@ -767,7 +767,9 @@ export class TriggerBot implements Bot {
 							new PublicKey(nodeToFire.node.userAccount),
 							user.getUserAccount(),
 							nodeToFire.node.order,
-							watermarkMessage
+							watermarkMessage,
+							undefined,
+							ixs
 						);
 						ixs.push(...proofIxs);
 					} else {
