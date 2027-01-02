@@ -756,39 +756,39 @@ export class TriggerBot implements Bot {
 					const wmPrice = isVariant(marketType, 'spot')
 						? oraclePriceData.price.abs()
 						: oraclePriceData.price;
-					const prevWatermark = this.trailingWatermarks.get(wmKey);
-					const nextWatermark = updateTrailingWatermark(
-						prevWatermark,
-						wmPrice,
-						nodeToFire.node.order.direction
-					);
-					this.trailingWatermarks.set(wmKey, nextWatermark);
 					let watermarkMessage = this.trailingWatermarkMessages.get(wmKey);
 					let autoCapturedMessage = false;
+					let autoMode = false;
+					let latestMessage: string | undefined;
 					if (
 						!watermarkMessage &&
 						this.updateOracleWithTrigger &&
 						this.pythLazerClient &&
 						isVariant(marketType, 'perp')
 					) {
+						autoMode = true;
 						// Keeper tự lấy signed message từ stream PythLazer (chunk size 1
-						// ⇒ đúng 1 feed); phải giữ message TẠI CỰC TRỊ (peak/trough),
-						// không phải message mới nhất — nếu không stop sẽ bằng chính
-						// current price và không bao giờ breach.
-						const latestMessage =
+						// ⇒ đúng 1 feed); phải giữ message TẠI CỰC TRỊ (peak/trough).
+						latestMessage =
 							await this.pythLazerClient.getLatestPriceMessageForMarketIndex(
 								marketIndex
 							);
-						if (latestMessage) {
+					}
+					// Auto mode chỉ cập nhật watermark khi có signed message đi kèm —
+					// tránh ghi nhận cực trị không có proof (FG-03/FG-04).
+					if (!autoMode || latestMessage !== undefined) {
+						const prevWatermark = this.trailingWatermarks.get(wmKey);
+						const nextWatermark = updateTrailingWatermark(
+							prevWatermark,
+							wmPrice,
+							nodeToFire.node.order.direction
+						);
+						this.trailingWatermarks.set(wmKey, nextWatermark);
+						if (autoMode) {
 							const isNewExtreme =
 								!prevWatermark || !nextWatermark.eq(prevWatermark);
-							// Lần đầu chưa kịp có message ⇒ chụp bù ở lần sau (kể cả
-							// không phải extreme mới) để không bỏ lỡ vĩnh viễn.
-							if (
-								isNewExtreme ||
-								!this.autoTrailingWatermarkMessages.has(wmKey)
-							) {
-								this.autoTrailingWatermarkMessages.set(wmKey, latestMessage);
+							if (isNewExtreme) {
+								this.autoTrailingWatermarkMessages.set(wmKey, latestMessage!);
 							}
 							watermarkMessage = this.autoTrailingWatermarkMessages.get(wmKey);
 							autoCapturedMessage = watermarkMessage !== undefined;
