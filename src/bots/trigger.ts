@@ -761,8 +761,27 @@ export class TriggerBot implements Bot {
 							nodeToFire.node.order.direction
 						)
 					);
-					const watermarkMessage = this.trailingWatermarkMessages.get(wmKey);
+					let watermarkMessage = this.trailingWatermarkMessages.get(wmKey);
+					let autoCapturedMessage = false;
+					if (
+						!watermarkMessage &&
+						this.updateOracleWithTrigger &&
+						this.pythLazerClient &&
+						isVariant(marketType, 'perp')
+					) {
+						// Keeper tự lấy signed message mới nhất từ stream PythLazer
+						// (chunk size 1 ⇒ đúng 1 feed); không cần config tay.
+						watermarkMessage =
+							await this.pythLazerClient.getLatestPriceMessageForMarketIndex(
+								marketIndex
+							);
+						autoCapturedMessage = watermarkMessage !== undefined;
+					}
 					if (watermarkMessage) {
+						if (autoCapturedMessage) {
+							// Post cùng message để oracle hiện tại >= publish_time watermark.
+							await this.getOracleUpdateIxs(marketType, marketIndex, ixs);
+						}
 						const proofIxs = await this.driftClient.executeTrailingStopOrder(
 							new PublicKey(nodeToFire.node.userAccount),
 							user.getUserAccount(),

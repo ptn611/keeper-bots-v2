@@ -67,6 +67,7 @@ function makeBot(overrides: Partial<TriggerConfig> = {}) {
 			calls.push({ method: 'fireTrailingStopOrder', args });
 			return dummyIx();
 		},
+		getPostPythLazerOracleUpdateIxs: async () => [],
 	};
 
 	const slotSubscriber: any = { getSlot: () => 100 };
@@ -146,6 +147,23 @@ describe('trailing watermark config path', () => {
 		);
 		assert.equal(calls.length, 1);
 		assert.equal(calls[0].method, 'executeTrailingStopOrder');
+	});
+
+	it('auto-captures PythLazer message when config is absent', async () => {
+		const { bot, calls } = makeBot({});
+		(bot as any).updateOracleWithTrigger = true;
+		(bot as any).marketIdToMultiplier.set('perp-0', 1);
+		(bot as any).pythLazerClient = {
+			getLatestPriceMessageForMarketIndex: async () => MESSAGE,
+			getPriceFeedIdsFromMarketIndex: () => [1],
+		};
+		await (bot as any).tryFireTrailingForMarket(
+			{ marketIndex: 0 },
+			MarketType.PERP
+		);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].method, 'executeTrailingStopOrder');
+		assert.equal(calls[0].args[3], MESSAGE);
 	});
 
 	it('skips safely when neither proof is configured', async () => {

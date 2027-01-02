@@ -139,12 +139,12 @@ If neither is configured for an order, the trigger bot **skips** firing it (no
 reverted tx). Both maps live under `botConfigs.trigger` in `config.yaml` and are
 keyed by `${userAccount}-${orderId}` (e.g. `Fz...kq-42`).
 
-**Operational note (current):** the keeper does not yet collect signed PythLazer
-messages automatically — `trailingWatermarkMessages` must be populated externally
-(e.g. from your PythLazer subscription stream) for each armed trailing order. Until
-that pipeline exists, either populate the map out-of-band or configure
-`trailingWatermarkOracles` (a Pyth Pull snapshot account posted after the order
-activates; the contract rejects snapshots posted/published before activation).
+**Proof source order:** explicit config (`trailingWatermarkMessages`) → auto-captured
+signed PythLazer message (perp markets, when `global.lazerEndpoints` + `global.lazerToken`
+are configured — the keeper uses the latest single-feed stream message and also posts it
+so the on-chain oracle is at least as new) → `trailingWatermarkOracles` (Pyth Pull snapshot
+account posted after the order activates) → skip safely. The contract rejects watermark
+snapshots posted/published before activation.
 
 ## Liquidator Bot
 
