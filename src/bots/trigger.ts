@@ -782,7 +782,12 @@ export class TriggerBot implements Bot {
 						if (latestMessage) {
 							const isNewExtreme =
 								!prevWatermark || !nextWatermark.eq(prevWatermark);
-							if (isNewExtreme) {
+							// Lần đầu chưa kịp có message ⇒ chụp bù ở lần sau (kể cả
+							// không phải extreme mới) để không bỏ lỡ vĩnh viễn.
+							if (
+								isNewExtreme ||
+								!this.autoTrailingWatermarkMessages.has(wmKey)
+							) {
 								this.autoTrailingWatermarkMessages.set(wmKey, latestMessage);
 							}
 							watermarkMessage = this.autoTrailingWatermarkMessages.get(wmKey);
