@@ -149,7 +149,7 @@ describe('trailing watermark config path', () => {
 		assert.equal(calls[0].method, 'executeTrailingStopOrder');
 	});
 
-	it('auto-captures PythLazer message when config is absent', async () => {
+	it('auto-captures PythLazer message at the watermark extreme', async () => {
 		const { bot, calls } = makeBot({});
 		(bot as any).updateOracleWithTrigger = true;
 		(bot as any).marketIdToMultiplier.set('perp-0', 1);
@@ -164,6 +164,20 @@ describe('trailing watermark config path', () => {
 		assert.equal(calls.length, 1);
 		assert.equal(calls[0].method, 'executeTrailingStopOrder');
 		assert.equal(calls[0].args[3], MESSAGE);
+
+		// Giá mới (120) không phải đáy mới (LONG lấy min=100) ⇒ vẫn dùng message
+		// đã chụp tại cực trị, không phải message mới nhất của stream.
+		(bot as any).pythLazerClient.getLatestPriceMessageForMarketIndex =
+			async () => 'cafebabe';
+		(bot as any).driftClient.getOracleDataForPerpMarket = () => ({
+			price: new BN(120),
+		});
+		await (bot as any).tryFireTrailingForMarket(
+			{ marketIndex: 0 },
+			MarketType.PERP
+		);
+		assert.equal(calls.length, 2);
+		assert.equal(calls[1].args[3], MESSAGE);
 	});
 
 	it('skips safely when neither proof is configured', async () => {

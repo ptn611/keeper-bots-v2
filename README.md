@@ -141,10 +141,11 @@ keyed by `${userAccount}-${orderId}` (e.g. `Fz...kq-42`).
 
 **Proof source order:** explicit config (`trailingWatermarkMessages`) → auto-captured
 signed PythLazer message (perp markets, when `global.lazerEndpoints` + `global.lazerToken`
-are configured — the keeper uses the latest single-feed stream message and also posts it
-so the on-chain oracle is at least as new) → `trailingWatermarkOracles` (Pyth Pull snapshot
-account posted after the order activates) → skip safely. The contract rejects watermark
-snapshots posted/published before activation.
+are configured — the keeper captures the stream message at the moment the watermark extreme
+is recorded (peak for short / trough for long) and posts a fresh oracle update before
+firing) → `trailingWatermarkOracles` (Pyth Pull snapshot account posted after the order
+activates) → skip safely. The contract rejects watermark snapshots posted/published before
+activation.
 
 ## Liquidator Bot
 

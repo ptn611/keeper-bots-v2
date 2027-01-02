@@ -121,6 +121,9 @@ export class TriggerBot implements Bot {
 	private trailingWatermarks = new Map<string, BN>();
 	private trailingWatermarkAccounts = new Map<string, PublicKey>();
 	private trailingWatermarkMessages = new Map<string, string>();
+	// Signed PythLazer message captured at the moment the off-chain watermark
+	// extreme (peak for short / trough for long) was recorded.
+	private autoTrailingWatermarkMessages = new Map<string, string>();
 	private periodicTaskMutex = new Mutex();
 	private intervalIds: Array<NodeJS.Timer> = [];
 	private userMap: UserMap;
@@ -753,14 +756,13 @@ export class TriggerBot implements Bot {
 					const wmPrice = isVariant(marketType, 'spot')
 						? oraclePriceData.price.abs()
 						: oraclePriceData.price;
-					this.trailingWatermarks.set(
-						wmKey,
-						updateTrailingWatermark(
-							this.trailingWatermarks.get(wmKey),
-							wmPrice,
-							nodeToFire.node.order.direction
-						)
+					const prevWatermark = this.trailingWatermarks.get(wmKey);
+					const nextWatermark = updateTrailingWatermark(
+						prevWatermark,
+						wmPrice,
+						nodeToFire.node.order.direction
 					);
+					this.trailingWatermarks.set(wmKey, nextWatermark);
 					let watermarkMessage = this.trailingWatermarkMessages.get(wmKey);
 					let autoCapturedMessage = false;
 					if (
@@ -769,13 +771,23 @@ export class TriggerBot implements Bot {
 						this.pythLazerClient &&
 						isVariant(marketType, 'perp')
 					) {
-						// Keeper tự lấy signed message mới nhất từ stream PythLazer
-						// (chunk size 1 ⇒ đúng 1 feed); không cần config tay.
-						watermarkMessage =
+						// Keeper tự lấy signed message từ stream PythLazer (chunk size 1
+						// ⇒ đúng 1 feed); phải giữ message TẠI CỰC TRỊ (peak/trough),
+						// không phải message mới nhất — nếu không stop sẽ bằng chính
+						// current price và không bao giờ breach.
+						const latestMessage =
 							await this.pythLazerClient.getLatestPriceMessageForMarketIndex(
 								marketIndex
 							);
-						autoCapturedMessage = watermarkMessage !== undefined;
+						if (latestMessage) {
+							const isNewExtreme =
+								!prevWatermark || !nextWatermark.eq(prevWatermark);
+							if (isNewExtreme) {
+								this.autoTrailingWatermarkMessages.set(wmKey, latestMessage);
+							}
+							watermarkMessage = this.autoTrailingWatermarkMessages.get(wmKey);
+							autoCapturedMessage = watermarkMessage !== undefined;
+						}
 					}
 					if (watermarkMessage) {
 						if (autoCapturedMessage) {
